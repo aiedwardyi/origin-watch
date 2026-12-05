@@ -10444,8 +10444,11 @@ paths:
                   in: query
                   description: |-
                     Opaque cursor from a previous response's `next_page_token`. Empty for the
-                     first page. The token is bound to the repository, pull request version, and
-                     changed-file cursor.
+                     first page. The token is bound to the repository, the pull request, the
+                     head and base of the diff it pages, and the changed-file cursor. A push to
+                     the pull request changes the head, and a move of its base branch changes
+                     the base of the latest version; a token from before either is refused with
+                     `INVALID_ARGUMENT`.
                      `page_size` on a follow-up request applies to that page; omit it to keep
                      the previous page size.
                   schema:
@@ -15186,14 +15189,18 @@ components:
                     type: integer
                     description: |-
                         First line of the anchored range in the `side` version of the file.
-                         0 for file-level and general-discussion threads.
+                         0 for file-level and general-discussion threads, and for a line-anchored
+                         thread whose lines Origin has recorded as belonging to a commit outside
+                         `version`'s diff.
                     format: uint32
                 endLine:
                     readOnly: true
                     type: integer
                     description: |-
                         Inclusive last line of the anchored range. 0 when the anchor is a
-                         single line or has no line range.
+                         single line or has no line range, including a line-anchored thread whose
+                         lines Origin has recorded as belonging to a commit outside `version`'s
+                         diff.
                     format: uint32
                 resolvedAt:
                     readOnly: true
@@ -15215,6 +15222,13 @@ components:
                  A thread takes one of three shapes: general discussion (no diff anchor),
                  file-level (`path` and `side` set with no line range), or line-anchored
                  (`path`, `side`, and `start_line` set, optionally with `end_line`).
+
+                 A line-anchored thread whose lines Origin has recorded as belonging to a
+                 commit outside `version`'s diff, meaning neither its head nor the merge
+                 base its LEFT side is read from, is returned without a line range. It then
+                 has the file-level shape: `path` and `side` stay set, and `start_line` and
+                 `end_line` are 0. Any other line range accepted against `version` is
+                 returned unchanged, including a line outside a diff hunk.
         Commit:
             type: object
             properties:
@@ -17826,8 +17840,11 @@ components:
                     type: string
                     description: |-
                         Opaque cursor from a previous response's `next_page_token`. Empty for the
-                         first page. The token is bound to the repository, pull request version, and
-                         changed-file cursor.
+                         first page. The token is bound to the repository, the pull request, the
+                         head and base of the diff it pages, and the changed-file cursor. A push to
+                         the pull request changes the head, and a move of its base branch changes
+                         the base of the latest version; a token from before either is refused with
+                         `INVALID_ARGUMENT`.
                          `page_size` on a follow-up request applies to that page; omit it to keep
                          the previous page size.
         ListPullRequestFilesResponse:
@@ -20589,6 +20606,56 @@ components:
                         id: user_01k2ja2000e0080000000000c3
                         email: jane@acme.dev
                 renamedAt: "2026-08-02T14:05:00Z"
+        RepositoryTransferredWebhookPayload:
+            type: object
+            properties:
+                repository:
+                    allOf:
+                        - $ref: '#/components/schemas/RepositoryReference'
+                    description: |-
+                        The repository after the move. Key stored state on `id`: it is the only
+                         identifier a move does not change.
+                previousOwner:
+                    allOf:
+                        - $ref: '#/components/schemas/Owner'
+                    description: The namespace the repository left.
+                previousName:
+                    type: string
+                    description: |-
+                        The repository's name under `previous_owner`. Differs from
+                         `repository.name` when the move also renamed the repository.
+                actor:
+                    allOf:
+                        - $ref: '#/components/schemas/OriginActor'
+                    description: The principal that moved the repository, when known.
+                transferredAt:
+                    type: string
+                    description: When the move committed.
+                    format: date-time
+            description: |-
+                A repository moved to another owner namespace. Requests that name the
+                 previous owner and name keep reaching this repository for as long as the
+                 previous name stays reserved for it.
+            x-origin-webhook-events:
+                - repository.transferred
+            example:
+                repository:
+                    id: repo_01k2ja2000e0080000000000q4
+                    name: launchpad
+                    owner:
+                        slug: orbit
+                        id: ns_01k2ja2000e0080000000000p5
+                        type: team
+                previousOwner:
+                    slug: acme
+                    id: ns_01k2ja2000e0080000000000p3
+                    type: team
+                previousName: launchpad
+                actor:
+                    user:
+                        id: user_01k2ja2000e0080000000000c3
+                        email: jane@acme.dev
+                transferredAt: "2026-08-02T14:05:00Z"
         RequestPullRequestReviewersRequest:
             required:
                 - identifier
@@ -21896,8 +21963,9 @@ components:
                     allOf:
                         - $ref: '#/components/schemas/WebhookDeliveryAttempt'
                     description: |-
-                        The most recent HTTP attempt, when one exists: its response status code,
-                         latency, transport error, trigger, and time.
+                        The most recent attempt, when one exists: its response status code,
+                         latency, error, trigger, and time. An attempt Origin refused before
+                         sending has an error and no response status code.
             description: |-
                 A delivery obligation: one event owed to one app. Its id is the
                  `webhook-id` header the receiver sees, stable across every attempt.
@@ -21919,7 +21987,9 @@ components:
                 responseStatusCode:
                     readOnly: true
                     type: integer
-                    description: Unset when the POST produced no HTTP response (transport error, timeout).
+                    description: |-
+                        Unset when the attempt produced no HTTP response (transport error,
+                         timeout, or a send Origin refused).
                     format: int32
                 latencyMs:
                     readOnly: true
@@ -21928,12 +21998,18 @@ components:
                 errorMessage:
                     readOnly: true
                     type: string
-                    description: Transport error detail when there was no HTTP response; empty otherwise.
+                    description: |-
+                        Error detail when there was no HTTP response, including why Origin
+                         refused to send; empty otherwise.
                 attemptedAt:
                     readOnly: true
                     type: string
                     format: date-time
-            description: One HTTP POST of a delivery's payload to the app's webhook URL.
+            description: |-
+                One attempt to deliver a delivery's payload to the app's webhook URL,
+                 normally one HTTP POST. When Origin refuses to send to the URL, the attempt
+                 makes no request: it has an error message, no response status code, and a
+                 latency of 0.
         WebhookEventReference:
             type: object
             properties:
