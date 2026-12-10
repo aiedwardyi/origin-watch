@@ -2,6 +2,7 @@
 
 One line per changed source per run, newest first. Each line links the full report under `changes/`.
 
+## 2026-12-10 - openapi changed (+1026/-14 lines) - [report](changes/2026-12-10T142705Z-openapi.md)
 ## 2026-12-09 - openapi changed (+10/-929 lines) - [report](changes/2026-12-09T111950Z-openapi.md)
 ## 2026-12-05 - openapi changed (+87/-11 lines) - [report](changes/2026-12-05T074415Z-openapi.md)
 ## 2026-11-26 - api-changelog changed (+2/-0 lines) - [report](changes/2026-11-26T081600Z-api-changelog.md)

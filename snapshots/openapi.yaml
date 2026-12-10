@@ -1929,6 +1929,76 @@ paths:
                     - user
                 scopes:
                     - namespace:settings:write
+    /v1/origin/namespaces/{namespaceSlug}/installations/{installationId}:
+        delete:
+            tags:
+                - OriginService
+            description: |-
+                Uninstalls an app installation from its namespace.
+
+                 Requires a user credential with installation-management access to the
+                 namespace. The installation's access is revoked; an installation that
+                 does not exist in the named namespace is NOT_FOUND (not-found and
+                 no-access are indistinguishable).
+            operationId: OriginService_DeleteInstallation
+            parameters:
+                - name: namespaceSlug
+                  in: path
+                  description: Slug of the namespace the installation belongs to.
+                  required: true
+                  schema:
+                    type: string
+                - name: installationId
+                  in: path
+                  description: Installation identifier.
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "204":
+                    description: OK
+                    content: {}
+                "400":
+                    description: Bad Request
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+                "401":
+                    description: Unauthorized
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+                "403":
+                    description: Forbidden
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+                "429":
+                    description: Too Many Requests
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+                "404":
+                    description: The addressed resource, or its repository, does not exist or is not visible to the caller. Not-found and no-access are deliberately indistinguishable; a 404 never confirms that the resource does not exist.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+            x-origin-scopes:
+                tokenTypes:
+                    - user
+                scopes:
+                    - namespace:installations:write
     /v1/origin/namespaces/{namespaceSlug}/installations/{installationId}/repos:
         post:
             tags:
@@ -4816,7 +4886,10 @@ paths:
         get:
             tags:
                 - OriginService
-            description: Lists the files changed by a commit.
+            description: |-
+                Lists the files changed by a commit. A file whose patch is larger than
+                 1 MiB is listed with an empty `patch` and `patch_too_large` set;
+                 `exclude_patch` leaves every patch out.
             operationId: OriginService_ListCommitFiles
             parameters:
                 - name: ownerSlug
@@ -4857,6 +4930,16 @@ paths:
                      the previous page size.
                   schema:
                     type: string
+                - name: excludePatch
+                  in: query
+                  description: |-
+                    When true, every file's `patch` is left empty and no patch text is
+                     computed; `additions`, `deletions`, and `changes` are still set. Each
+                     page decides for itself, so a follow-up request sends it again. Without
+                     it, a file's `patch` is still left empty when it is larger than 1 MiB
+                     (see `CommitFile.patch_too_large`).
+                  schema:
+                    type: boolean
             responses:
                 "200":
                     description: OK
@@ -5076,6 +5159,8 @@ paths:
                 Lists the files changed by a comparison: the diff of `head` against the
                  merge base of `base` and `head`. `basehead` is `"{base}...{head}"`; refs
                  containing "/" must use their SHA. Unrelated histories return NOT_FOUND.
+                 A file whose patch is larger than 1 MiB is listed with an empty `patch`
+                 and `patch_too_large` set; `exclude_patch` leaves every patch out.
             operationId: OriginService_ListComparisonFiles
             parameters:
                 - name: ownerSlug
@@ -5118,6 +5203,16 @@ paths:
                      the previous page size.
                   schema:
                     type: string
+                - name: excludePatch
+                  in: query
+                  description: |-
+                    When true, every file's `patch` is left empty and no patch text is
+                     computed; `additions`, `deletions`, and `changes` are still set. Each
+                     page decides for itself, so a follow-up request sends it again. Without
+                     it, a file's `patch` is still left empty when it is larger than 1 MiB
+                     (see `CommitFile.patch_too_large`).
+                  schema:
+                    type: boolean
             responses:
                 "200":
                     description: OK
@@ -9710,7 +9805,10 @@ paths:
         get:
             tags:
                 - OriginService
-            description: Lists the files changed in a pull request.
+            description: |-
+                Lists the files changed in a pull request. A file whose patch is larger
+                 than 1 MiB is listed with an empty `patch` and `patch_too_large` set;
+                 `exclude_patch` leaves every patch out.
             operationId: OriginService_ListPullRequestFiles
             parameters:
                 - name: ownerSlug
@@ -9751,6 +9849,16 @@ paths:
                      the previous page size.
                   schema:
                     type: string
+                - name: excludePatch
+                  in: query
+                  description: |-
+                    When true, every file's `patch` is left empty and no patch text is
+                     computed; `additions`, `deletions`, and `changes` are still set. Each
+                     page decides for itself, so a follow-up request sends it again. Without
+                     it, a file's `patch` is still left empty when it is larger than 1 MiB
+                     (see `PullRequestFile.patch_too_large`).
+                  schema:
+                    type: boolean
             responses:
                 "200":
                     description: OK
@@ -10746,6 +10854,138 @@ paths:
                 scopes:
                     - repository:pull_requests:read
             x-cursor-visibility: PREVIEW
+    /v1/origin/repos/{ownerSlug}/{repoName}/pulls/{pullNumber}/refresh:
+        post:
+            tags:
+                - OriginService
+            description: |-
+                Re-reads a pull request's head and base branch tips and records them as
+                 its newest version, so readers see a branch move that no push event
+                 reported. Reports `changed: false` without writing when the recorded
+                 version already matches both tips. A merged or closed pull request is
+                 rejected with FAILED_PRECONDITION, and so is a pull request whose head
+                 and base share no history. A repository that mirrors from an upstream
+                 source has no Origin pull requests, so every pull number there is
+                 NOT_FOUND. An unknown pull request is NOT_FOUND; not-found and no-access
+                 are indistinguishable.
+            operationId: OriginService_RefreshPullRequest
+            parameters:
+                - name: ownerSlug
+                  in: path
+                  description: Owning entity's unique slug.
+                  required: true
+                  schema:
+                    type: string
+                - name: repoName
+                  in: path
+                  description: Repo name, unique to the owner entity.
+                  required: true
+                  schema:
+                    type: string
+                - name: pullNumber
+                  in: path
+                  description: Number of the pull request to refresh.
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            type: object
+                            properties: {}
+                        examples:
+                            refreshPullRequest:
+                                value: {}
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/RefreshPullRequestResponse'
+                            examples:
+                                refreshPullRequest:
+                                    value:
+                                        pullRequest:
+                                            id: pr_01k2ja2000e0080000000000d4
+                                            number: "17"
+                                            state: open
+                                            draft: false
+                                            merged: false
+                                            title: Add launch telemetry
+                                            body: Adds structured launch telemetry to the ignition path.
+                                            head:
+                                                ref: add-telemetry
+                                                sha: 9a41f0c3d2b8e7f6a5c4d3e2f1b0a9c8d7e6f5a4
+                                            base:
+                                                ref: add-telemetry-schema
+                                                sha: 3b1f9c2d8a7e6f5049c8b7a6d5e4f3a2b1c0d9e8
+                                            author:
+                                                user:
+                                                    id: user_01k2ja2000e0080000000000c3
+                                                    email: jane@acme.dev
+                                            createdAt: "2026-08-01T09:30:00Z"
+                                            updatedAt: "2026-08-02T14:45:00Z"
+                                            additions: 128
+                                            deletions: 46
+                                            changedFiles: 5
+                                            webUrl: https://cursor.com/codebase/acme/rocket/pull/17
+                                            labels:
+                                                - id: lbl_01k2ja2000e0080000000000m1
+                                                  name: bug
+                                                  color: d73a4a
+                                                  description: Something isn't working
+                                            version:
+                                                number: "3"
+                                                headSha: 9a41f0c3d2b8e7f6a5c4d3e2f1b0a9c8d7e6f5a4
+                                                baseSha: 3b1f9c2d8a7e6f5049c8b7a6d5e4f3a2b1c0d9e8
+                                                createdAt: "2026-08-01T09:30:00Z"
+                                        changed: true
+                "400":
+                    description: Bad Request
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+                "401":
+                    description: Unauthorized
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+                "403":
+                    description: Forbidden
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+                "429":
+                    description: Too Many Requests
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+                "404":
+                    description: The addressed resource, or its repository, does not exist or is not visible to the caller. Not-found and no-access are deliberately indistinguishable; a 404 never confirms that the resource does not exist.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+            x-origin-scopes:
+                tokenTypes:
+                    - installation
+                    - installation_as_user
+                    - user
+                scopes:
+                    - repository:pull_requests:write
     /v1/origin/repos/{ownerSlug}/{repoName}/pulls/{pullNumber}/requested_reviewers:
         get:
             tags:
@@ -11107,6 +11347,102 @@ paths:
                     - user
                 scopes:
                     - repository:pull_requests:reviews:write
+    /v1/origin/repos/{ownerSlug}/{repoName}/pulls/{pullNumber}/restore_branch:
+        post:
+            tags:
+                - OriginService
+            description: |-
+                Re-creates a merged or closed pull request's head branch at the last
+                 commit the pull request recorded. An open or draft pull request is
+                 rejected with FAILED_PRECONDITION, and so is a re-create blocked by a
+                 push ruleset. The create succeeds only when the branch is absent: a
+                 branch already back at that commit reports `changed: false`, and a
+                 branch that exists at any other commit is rejected with
+                 FAILED_PRECONDITION so unrelated work is never clobbered.
+            operationId: OriginService_RestorePullRequestBranch
+            parameters:
+                - name: ownerSlug
+                  in: path
+                  description: Owning entity's unique slug.
+                  required: true
+                  schema:
+                    type: string
+                - name: repoName
+                  in: path
+                  description: Repo name, unique to the owner entity.
+                  required: true
+                  schema:
+                    type: string
+                - name: pullNumber
+                  in: path
+                  description: Number of the merged or closed pull request whose head branch to restore.
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            type: object
+                            properties: {}
+                        examples:
+                            restorePullRequestBranch:
+                                value: {}
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/RestorePullRequestBranchResponse'
+                            examples:
+                                restorePullRequestBranch:
+                                    value:
+                                        changed: true
+                "400":
+                    description: Bad Request
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+                "401":
+                    description: Unauthorized
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+                "403":
+                    description: Forbidden
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+                "429":
+                    description: Too Many Requests
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+                "404":
+                    description: The addressed resource, or its repository, does not exist or is not visible to the caller. Not-found and no-access are deliberately indistinguishable; a 404 never confirms that the resource does not exist.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+            x-origin-scopes:
+                tokenTypes:
+                    - installation
+                    - installation_as_user
+                    - user
+                scopes:
+                    - repository:contents:write
     /v1/origin/repos/{ownerSlug}/{repoName}/pulls/{pullNumber}/reviews:
         get:
             tags:
@@ -11650,6 +11986,231 @@ paths:
                     - user
                 scopes:
                     - repository:pull_requests:reviews:write
+    /v1/origin/repos/{ownerSlug}/{repoName}/pulls:batchGet:
+        post:
+            tags:
+                - OriginService
+            description: |-
+                Returns the pull requests for a batch of pull request numbers and head
+                 branches of one repository in one round-trip, for dashboards and
+                 integrations that hydrate many pull requests at once. Each returned pull
+                 request carries the same fields as `GetPullRequest`. At least one lookup
+                 is required, and at most 1,000 distinct pull numbers and head branches
+                 combined may be requested per call; duplicates collapse. A malformed
+                 value — a pull number of zero or beyond the server's range, or a string
+                 that is not a git ref — rejects the whole batch with INVALID_ARGUMENT
+                 rather than counting as a miss. The response holds one result per
+                 distinct lookup, in request order: every pull number first, then every
+                 head branch. Each result echoes its lookup and says whether it was
+                 found, so a caller can tell a miss from a hit without the batch failing.
+                 A pull number matches at most one pull request. A head branch matches
+                 the recorded spelling, the one `pull_request.head.ref` returns, and
+                 matches every pull request recorded with it, whatever its state —
+                 branch names get reused, so one head branch can return several pull
+                 requests; when the matches exceed 1,000 pull requests in total the batch
+                 is rejected with FAILED_PRECONDITION rather than truncated. A pull
+                 request that matches both a requested number and a requested head branch
+                 appears in both results. The `ListPullRequests` `head` filter is the
+                 spelling-tolerant single-branch read. Uses POST because the lookup list
+                 travels in the request body.
+            operationId: OriginService_BatchGetPullRequests
+            parameters:
+                - name: ownerSlug
+                  in: path
+                  description: Owning entity's unique slug.
+                  required: true
+                  schema:
+                    type: string
+                - name: repoName
+                  in: path
+                  description: Repo name, unique to the owner entity.
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            type: object
+                            properties:
+                                pullNumbers:
+                                    type: array
+                                    items:
+                                        type: string
+                                    description: |-
+                                        Pull request numbers to fetch. Duplicates collapse; a number that names
+                                         no pull request in this repository gets a result with `found` false.
+                                         Zero, or a number beyond the server's pull-number range, rejects the
+                                         whole batch with INVALID_ARGUMENT.
+                                headRefs:
+                                    type: array
+                                    items:
+                                        type: string
+                                    description: |-
+                                        Head branches to fetch pull requests for, matched against the recorded
+                                         head ref spelling (`pull_request.head.ref`), whatever the pull request's
+                                         state — a reused branch name returns every pull request recorded with
+                                         it. Duplicates collapse; a branch with no matching pull request gets a
+                                         result with `found` false; a value that is not a git ref rejects the
+                                         whole batch with INVALID_ARGUMENT.
+                        examples:
+                            batchGetPullRequests:
+                                value:
+                                    pullNumbers:
+                                        - "17"
+                                    headRefs:
+                                        - add-telemetry
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/BatchGetPullRequestsResponse'
+                            examples:
+                                batchGetPullRequests:
+                                    value:
+                                        results:
+                                            - pullNumber: "17"
+                                              found: true
+                                              pullRequests:
+                                                - id: pr_01k2ja2000e0080000000000d4
+                                                  number: "17"
+                                                  state: open
+                                                  draft: false
+                                                  merged: false
+                                                  title: Add launch telemetry
+                                                  body: Adds structured launch telemetry to the ignition path.
+                                                  head:
+                                                    ref: add-telemetry
+                                                    sha: 9a41f0c3d2b8e7f6a5c4d3e2f1b0a9c8d7e6f5a4
+                                                  base:
+                                                    ref: add-telemetry-schema
+                                                    sha: 3b1f9c2d8a7e6f5049c8b7a6d5e4f3a2b1c0d9e8
+                                                  author:
+                                                    user:
+                                                        id: user_01k2ja2000e0080000000000c3
+                                                        email: jane@acme.dev
+                                                  createdAt: "2026-08-01T09:30:00Z"
+                                                  updatedAt: "2026-08-02T14:45:00Z"
+                                                  additions: 128
+                                                  deletions: 46
+                                                  changedFiles: 5
+                                                  webUrl: https://cursor.com/codebase/acme/rocket/pull/17
+                                                  labels:
+                                                    - id: lbl_01k2ja2000e0080000000000m1
+                                                      name: bug
+                                                      color: d73a4a
+                                                      description: Something isn't working
+                                                  stack:
+                                                    id: stk_01k2ja2000e0080000000000s1
+                                                    parentPullRequest:
+                                                        id: pr_01k2ja2000e0080000000000d3
+                                                        number: "16"
+                                                        repository:
+                                                            id: repo_01k2ja2000e0080000000000q4
+                                                            name: rocket
+                                                            owner:
+                                                                slug: acme
+                                                                id: ns_01k2ja2000e0080000000000p3
+                                                                type: team
+                                                  version:
+                                                    number: "3"
+                                                    headSha: 9a41f0c3d2b8e7f6a5c4d3e2f1b0a9c8d7e6f5a4
+                                                    baseSha: 3b1f9c2d8a7e6f5049c8b7a6d5e4f3a2b1c0d9e8
+                                                    createdAt: "2026-08-01T09:30:00Z"
+                                            - headRef: add-telemetry
+                                              found: true
+                                              pullRequests:
+                                                - id: pr_01k2ja2000e0080000000000d4
+                                                  number: "17"
+                                                  state: open
+                                                  draft: false
+                                                  merged: false
+                                                  title: Add launch telemetry
+                                                  body: Adds structured launch telemetry to the ignition path.
+                                                  head:
+                                                    ref: add-telemetry
+                                                    sha: 9a41f0c3d2b8e7f6a5c4d3e2f1b0a9c8d7e6f5a4
+                                                  base:
+                                                    ref: add-telemetry-schema
+                                                    sha: 3b1f9c2d8a7e6f5049c8b7a6d5e4f3a2b1c0d9e8
+                                                  author:
+                                                    user:
+                                                        id: user_01k2ja2000e0080000000000c3
+                                                        email: jane@acme.dev
+                                                  createdAt: "2026-08-01T09:30:00Z"
+                                                  updatedAt: "2026-08-02T14:45:00Z"
+                                                  additions: 128
+                                                  deletions: 46
+                                                  changedFiles: 5
+                                                  webUrl: https://cursor.com/codebase/acme/rocket/pull/17
+                                                  labels:
+                                                    - id: lbl_01k2ja2000e0080000000000m1
+                                                      name: bug
+                                                      color: d73a4a
+                                                      description: Something isn't working
+                                                  stack:
+                                                    id: stk_01k2ja2000e0080000000000s1
+                                                    parentPullRequest:
+                                                        id: pr_01k2ja2000e0080000000000d3
+                                                        number: "16"
+                                                        repository:
+                                                            id: repo_01k2ja2000e0080000000000q4
+                                                            name: rocket
+                                                            owner:
+                                                                slug: acme
+                                                                id: ns_01k2ja2000e0080000000000p3
+                                                                type: team
+                                                  version:
+                                                    number: "3"
+                                                    headSha: 9a41f0c3d2b8e7f6a5c4d3e2f1b0a9c8d7e6f5a4
+                                                    baseSha: 3b1f9c2d8a7e6f5049c8b7a6d5e4f3a2b1c0d9e8
+                                                    createdAt: "2026-08-01T09:30:00Z"
+                "400":
+                    description: Bad Request
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+                "401":
+                    description: Unauthorized
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+                "403":
+                    description: Forbidden
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+                "429":
+                    description: Too Many Requests
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+                "404":
+                    description: The addressed resource, or its repository, does not exist or is not visible to the caller. Not-found and no-access are deliberately indistinguishable; a 404 never confirms that the resource does not exist.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+            x-origin-scopes:
+                tokenTypes:
+                    - installation
+                    - installation_as_user
+                    - user
+                scopes:
+                    - repository:pull_requests:read
     /v1/origin/repos/{ownerSlug}/{repoName}/rulesets:
         get:
             tags:
@@ -12980,6 +13541,95 @@ paths:
                     - repository:pull_requests:read
                     - repository:pull_requests:reviews:read
             x-cursor-visibility: PREVIEW
+    /v1/origin/user/external-repos:
+        get:
+            tags:
+                - OriginService
+            description: |-
+                Lists the repositories the authenticated user can access as an external
+                 collaborator (access received through an accepted invite rather than
+                 namespace membership). Ordered by when access began, newest first.
+
+                 Requires a personal user session: calling from a team-scoped session fails
+                 with FAILED_PRECONDITION, and an attenuated session fails with
+                 PERMISSION_DENIED. Memberships without a role or whose repository is no
+                 longer available are dropped, so a page may hold fewer than `page_size`
+                 repositories while `next_page_token` is non-empty.
+            operationId: OriginService_ListUserExternalRepositories
+            parameters:
+                - name: pageSize
+                  in: query
+                  description: |-
+                    Max repositories to return. Defaults to 30 when unset or 0. Values
+                     above 100 are clamped to 100. Negative values fail with INVALID_ARGUMENT.
+                  schema:
+                    type: integer
+                    format: int32
+                - name: pageToken
+                  in: query
+                  description: |-
+                    Opaque cursor from a previous response's `next_page_token`. Empty for the
+                     first page.
+                     `page_size` on a follow-up request applies to that page; omit it to keep
+                     the previous page size. A token works only for the user it was issued to;
+                     a malformed token, or one from another caller, fails with INVALID_ARGUMENT.
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ListUserExternalRepositoriesResponse'
+                            examples:
+                                listUserExternalRepositories:
+                                    value:
+                                        repositories:
+                                            - repository:
+                                                id: repo_01k2ja2000e0080000000000q4
+                                                name: rocket
+                                                owner:
+                                                    slug: jane
+                                                    id: ns_01k2ja2000e0080000000000p4
+                                                    type: user
+                                              permission: write
+                                              addedAt: "2026-08-01T09:30:00Z"
+                                        nextPageToken: ""
+                "400":
+                    description: Bad Request
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+                "401":
+                    description: Unauthorized
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+                "403":
+                    description: Forbidden
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+                "429":
+                    description: Too Many Requests
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+            x-origin-scopes:
+                tokenTypes:
+                    - user
+                scopes: []
     /v1/origin/user/installations/{installationId}/repos:
         get:
             tags:
@@ -13103,6 +13753,99 @@ paths:
                     - installation_as_user
                 scopes:
                     - repository:metadata:read
+    /v1/origin/user/invites:
+        get:
+            tags:
+                - OriginService
+            description: |-
+                Lists the repository collaboration invites awaiting the authenticated
+                 user: open invites addressed to the user's verified email that have not
+                 expired or been accepted, declined, or revoked. Invites are accepted or
+                 declined on cursor.com, never through this API. Ordered by expiry,
+                 soonest first.
+
+                 Requires a personal user session: calling from a team-scoped session fails
+                 with FAILED_PRECONDITION, and an attenuated session fails with
+                 PERMISSION_DENIED. Invites whose repository is no longer available are
+                 dropped, so a page may hold fewer than `page_size` invites while
+                 `next_page_token` is non-empty.
+            operationId: OriginService_ListUserRepositoryInvites
+            parameters:
+                - name: pageSize
+                  in: query
+                  description: |-
+                    Max invites to return. Defaults to 30 when unset or 0. Values
+                     above 100 are clamped to 100. Negative values fail with INVALID_ARGUMENT.
+                  schema:
+                    type: integer
+                    format: int32
+                - name: pageToken
+                  in: query
+                  description: |-
+                    Opaque cursor from a previous response's `next_page_token`. Empty for the
+                     first page.
+                     `page_size` on a follow-up request applies to that page; omit it to keep
+                     the previous page size. A token works only for the user it was issued to;
+                     a malformed token, or one from another caller, fails with INVALID_ARGUMENT.
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ListUserRepositoryInvitesResponse'
+                            examples:
+                                listUserRepositoryInvites:
+                                    value:
+                                        invites:
+                                            - id: inv_01k2ja2000e0080000000000v1
+                                              repository:
+                                                name: rocket
+                                                owner:
+                                                    slug: jane
+                                                    type: user
+                                              inviter:
+                                                id: user_01k2ja2000e0080000000000c3
+                                              permission: write
+                                              createdAt: "2026-08-01T09:30:00Z"
+                                              expiresAt: "2026-08-08T09:30:00Z"
+                                        nextPageToken: ""
+                "400":
+                    description: Bad Request
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+                "401":
+                    description: Unauthorized
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+                "403":
+                    description: Forbidden
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+                "429":
+                    description: Too Many Requests
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+            x-origin-scopes:
+                tokenTypes:
+                    - user
+                scopes: []
 components:
     schemas:
         AddAppInstallationRepositoriesRequest:
@@ -13446,6 +14189,64 @@ components:
                         The path's content when `found` is true; unset otherwise. Uses the same
                          representation as `GetContents`.
             description: The outcome for one requested path in a BatchGetContents response.
+        BatchGetPullRequestsRequest:
+            required:
+                - identifier
+            type: object
+            properties:
+                identifier:
+                    $ref: '#/components/schemas/RepoIdentifier'
+                pullNumbers:
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        Pull request numbers to fetch. Duplicates collapse; a number that names
+                         no pull request in this repository gets a result with `found` false.
+                         Zero, or a number beyond the server's pull-number range, rejects the
+                         whole batch with INVALID_ARGUMENT.
+                headRefs:
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        Head branches to fetch pull requests for, matched against the recorded
+                         head ref spelling (`pull_request.head.ref`), whatever the pull request's
+                         state — a reused branch name returns every pull request recorded with
+                         it. Duplicates collapse; a branch with no matching pull request gets a
+                         result with `found` false; a value that is not a git ref rejects the
+                         whole batch with INVALID_ARGUMENT.
+        BatchGetPullRequestsResponse:
+            type: object
+            properties:
+                results:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/BatchGetPullRequestsResult'
+                    description: |-
+                        One result per distinct requested lookup, in request order: every
+                         `pull_numbers` entry first, then every `head_refs` entry, each list in
+                         the order the request first named its entries.
+        BatchGetPullRequestsResult:
+            type: object
+            properties:
+                pullNumber:
+                    type: string
+                headRef:
+                    type: string
+                found:
+                    type: boolean
+                    description: True when the lookup matched at least one pull request.
+                pullRequests:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/PullRequest'
+                    description: |-
+                        The matching pull requests, empty when `found` is false. A
+                         `pull_number` lookup matches at most one; a `head_ref` lookup matches
+                         every pull request recorded with that head branch, in ascending number
+                         order.
+            description: The outcome of one lookup in a `BatchGetPullRequests` request.
         BatchRedeliverWebhookDeliveriesRequest:
             required:
                 - deliveryIds
@@ -14615,11 +15416,20 @@ components:
                     format: int32
                 patch:
                     type: string
-                    description: Unified diff patch for this file. Empty for binary files.
+                    description: |-
+                        Unified diff patch for this file. Empty for binary files, when the
+                         request set `exclude_patch`, and when `patch_too_large` is true.
                 previousFilename:
                     type: string
                     description: Pre-rename path, set only when `status` is "renamed" or "copied".
-            description: A single file changed by a commit. Populated only on `GetCommit`.
+                patchTooLarge:
+                    type: boolean
+                    description: |-
+                        True when this file's patch is larger than 1 MiB (1,048,576 bytes of
+                         UTF-8 text), so `patch` is left empty. `additions`, `deletions`, and
+                         `changes` are still set. Always false when the request set
+                         `exclude_patch`.
+            description: A single file changed by a commit or a comparison.
         CommitFileChange:
             required:
                 - path
@@ -15188,6 +15998,18 @@ components:
                 ref:
                     type: string
                     description: Branch reference to delete, as `refs/heads/<branch>` or `heads/<branch>`.
+        DeleteInstallationRequest:
+            required:
+                - namespaceSlug
+                - installationId
+            type: object
+            properties:
+                namespaceSlug:
+                    type: string
+                    description: Slug of the namespace the installation belongs to.
+                installationId:
+                    type: string
+                    description: Installation identifier.
         DeleteLabelRequest:
             required:
                 - identifier
@@ -16547,6 +17369,14 @@ components:
                          follow-up request must match the token.
                          `page_size` on a follow-up request applies to that page; omit it to keep
                          the previous page size.
+                excludePatch:
+                    type: boolean
+                    description: |-
+                        When true, every file's `patch` is left empty and no patch text is
+                         computed; `additions`, `deletions`, and `changes` are still set. Each
+                         page decides for itself, so a follow-up request sends it again. Without
+                         it, a file's `patch` is still left empty when it is larger than 1 MiB
+                         (see `CommitFile.patch_too_large`).
         ListCommitFilesResponse:
             type: object
             properties:
@@ -16681,6 +17511,14 @@ components:
                          with INVALID_ARGUMENT and listing must restart from the first page.
                          `page_size` on a follow-up request applies to that page; omit it to keep
                          the previous page size.
+                excludePatch:
+                    type: boolean
+                    description: |-
+                        When true, every file's `patch` is left empty and no patch text is
+                         computed; `additions`, `deletions`, and `changes` are still set. Each
+                         page decides for itself, so a follow-up request sends it again. Without
+                         it, a file's `patch` is still left empty when it is larger than 1 MiB
+                         (see `CommitFile.patch_too_large`).
         ListComparisonFilesResponse:
             type: object
             properties:
@@ -17015,6 +17853,14 @@ components:
                          `INVALID_ARGUMENT`.
                          `page_size` on a follow-up request applies to that page; omit it to keep
                          the previous page size.
+                excludePatch:
+                    type: boolean
+                    description: |-
+                        When true, every file's `patch` is left empty and no patch text is
+                         computed; `additions`, `deletions`, and `changes` are still set. Each
+                         page decides for itself, so a follow-up request sends it again. Without
+                         it, a file's `patch` is still left empty when it is larger than 1 MiB
+                         (see `PullRequestFile.patch_too_large`).
         ListPullRequestFilesResponse:
             type: object
             properties:
@@ -17390,6 +18236,71 @@ components:
                     description: |-
                         Whether the owner requires SSH certificates; see
                          `SetSshCertificateRequirement`.
+        ListUserExternalRepositoriesRequest:
+            type: object
+            properties:
+                pageSize:
+                    maximum: 100
+                    type: integer
+                    default: 30
+                    description: |-
+                        Max repositories to return. Defaults to 30 when unset or 0. Values
+                         above 100 are clamped to 100. Negative values fail with INVALID_ARGUMENT.
+                    format: int32
+                pageToken:
+                    type: string
+                    description: |-
+                        Opaque cursor from a previous response's `next_page_token`. Empty for the
+                         first page.
+                         `page_size` on a follow-up request applies to that page; omit it to keep
+                         the previous page size. A token works only for the user it was issued to;
+                         a malformed token, or one from another caller, fails with INVALID_ARGUMENT.
+        ListUserExternalRepositoriesResponse:
+            type: object
+            properties:
+                repositories:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/UserExternalRepository'
+                    description: |-
+                        Memberships without a role or whose repository is no longer available are
+                         omitted, so a page may hold fewer than `page_size` repositories while
+                         `next_page_token` is non-empty.
+                nextPageToken:
+                    type: string
+                    description: Opaque cursor for the next page; empty when there are no more pages.
+        ListUserRepositoryInvitesRequest:
+            type: object
+            properties:
+                pageSize:
+                    maximum: 100
+                    type: integer
+                    default: 30
+                    description: |-
+                        Max invites to return. Defaults to 30 when unset or 0. Values
+                         above 100 are clamped to 100. Negative values fail with INVALID_ARGUMENT.
+                    format: int32
+                pageToken:
+                    type: string
+                    description: |-
+                        Opaque cursor from a previous response's `next_page_token`. Empty for the
+                         first page.
+                         `page_size` on a follow-up request applies to that page; omit it to keep
+                         the previous page size. A token works only for the user it was issued to;
+                         a malformed token, or one from another caller, fails with INVALID_ARGUMENT.
+        ListUserRepositoryInvitesResponse:
+            type: object
+            properties:
+                invites:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/UserRepositoryInvite'
+                    description: |-
+                        Invites whose repository is no longer available are omitted, so a page may
+                         hold fewer than `page_size` invites while `next_page_token` is non-empty.
+                nextPageToken:
+                    type: string
+                    description: Opaque cursor for the next page; empty when there are no more pages.
         ListWebhookDeliveriesRequest:
             type: object
             properties:
@@ -18533,8 +19444,18 @@ components:
                     format: int32
                 patch:
                     type: string
+                    description: |-
+                        Unified diff patch for this file. Empty for binary files, when the
+                         request set `exclude_patch`, and when `patch_too_large` is true.
                 previousFilename:
                     type: string
+                patchTooLarge:
+                    type: boolean
+                    description: |-
+                        True when this file's patch is larger than 1 MiB (1,048,576 bytes of
+                         UTF-8 text), so `patch` is left empty. `additions`, `deletions`, and
+                         `changes` are still set. Always false when the request set
+                         `exclude_patch`.
             description: A file changed in a pull request.
         PullRequestLabelWebhookPayload:
             type: object
@@ -19170,6 +20091,33 @@ components:
                         - $ref: '#/components/schemas/RateLimitResource'
                     description: Alias of `resources.core`. Prefer `resources.core` in new clients.
             description: Rate limit status for the authenticated principal.
+        RefreshPullRequestRequest:
+            required:
+                - identifier
+                - pullNumber
+            type: object
+            properties:
+                identifier:
+                    $ref: '#/components/schemas/RepoIdentifier'
+                pullNumber:
+                    type: string
+                    description: Number of the pull request to refresh.
+        RefreshPullRequestResponse:
+            type: object
+            properties:
+                pullRequest:
+                    readOnly: true
+                    allOf:
+                        - $ref: '#/components/schemas/PullRequest'
+                    description: |-
+                        The pull request after the refresh; `head.sha` and `base.sha` carry the
+                         recorded tips.
+                changed:
+                    readOnly: true
+                    type: boolean
+                    description: |-
+                        True when the call recorded a new version; false when the newest
+                         version already matched the resolved branch tips.
         RemoveAllPullRequestLabelsRequest:
             required:
                 - identifier
@@ -19886,6 +20834,26 @@ components:
                 checkRunId:
                     type: string
                     description: Server-assigned check-run id (`cr_…`).
+        RestorePullRequestBranchRequest:
+            required:
+                - identifier
+                - pullNumber
+            type: object
+            properties:
+                identifier:
+                    $ref: '#/components/schemas/RepoIdentifier'
+                pullNumber:
+                    type: string
+                    description: Number of the merged or closed pull request whose head branch to restore.
+        RestorePullRequestBranchResponse:
+            type: object
+            properties:
+                changed:
+                    readOnly: true
+                    type: boolean
+                    description: |-
+                        True when the call re-created the branch; false when the branch already
+                         pointed at the restored commit, so nothing was written.
         ReviewCommentInput:
             required:
                 - body
@@ -20286,16 +21254,6 @@ components:
                     description: |-
                         Label merge blockers show for this check in place of
                          `actor_kind/actor_id/group_key[/run_key]`. Matching ignores it.
-                headOnly:
-                    type: boolean
-                    description: |-
-                        When true, the merge queue judges this check on the pull request's head
-                         commit and does not wait for it on the commits it tests. Use it only for
-                         a check whose verdict does not depend on the merged tree, such as a
-                         review or policy check. Matching ignores it. The queue honors the mark
-                         only where the repository has this capability; elsewhere a write that adds
-                         the mark is rejected with INVALID_ARGUMENT, and the queue still waits for a
-                         stored marked check.
             description: |-
                 One required check in a `require_status_checks` rule. A check is named by
                  the actor that reports it and the keys it reports under, never by a display
@@ -20999,6 +21957,60 @@ components:
                         - custom
                     type: string
                     description: '`read`, `write`, or `admin`.'
+        UserExternalRepository:
+            type: object
+            properties:
+                repository:
+                    $ref: '#/components/schemas/RepositoryReference'
+                permission:
+                    enum:
+                        - read
+                        - write
+                        - admin
+                        - custom
+                    type: string
+                    description: '`read` or `write`.'
+                addedAt:
+                    type: string
+                    description: When the user's access began.
+                    format: date-time
+            description: A repository the authenticated user can access as an external collaborator.
+        UserRepositoryInvite:
+            type: object
+            properties:
+                id:
+                    type: string
+                    description: Opaque invite id.
+                repository:
+                    allOf:
+                        - $ref: '#/components/schemas/RepositoryReference'
+                    description: |-
+                        The repository the invite is for, located by `name` and `owner.slug`.
+                         `id` and `owner.id` are empty: repository and namespace ids are not
+                         disclosed before the invite is accepted.
+                inviter:
+                    allOf:
+                        - $ref: '#/components/schemas/OriginUserActor'
+                    description: |-
+                        The user who sent the invite. The inviter's account email is withheld on
+                         this invitee-facing surface. Unset when that account can no longer be
+                         resolved.
+                permission:
+                    enum:
+                        - read
+                        - write
+                        - admin
+                        - custom
+                    type: string
+                    description: 'Access granted on acceptance: `read` or `write`.'
+                createdAt:
+                    type: string
+                    format: date-time
+                expiresAt:
+                    type: string
+                    description: When the invite stops being acceptable.
+                    format: date-time
+            description: A repository collaboration invite awaiting the authenticated user.
         WebhookApp:
             type: object
             properties:
